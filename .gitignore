@@ -1,0 +1,15 @@
+data/
+*.db*
+*.sqlite*
+logs/
+.env*
+*.local.*
+*.pdf
+*.html
+*.eml
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.DS_Store
+*.egg-info/

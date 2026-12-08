@@ -1,0 +1,93 @@
+"""Tests for poppyctl.cli."""
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+from poppyctl.cli import main
+
+
+class TestCli(unittest.TestCase):
+    def test_report_error_and_errors_list_last(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main([
+                    "--data-dir", tmp, "--json",
+                    "report-error",
+                    "--tool", "GMAIL_SEND_EMAIL",
+                    "--message", "Failed for alice@example.com",
+                    "--error-code", "401",
+                    "--root-cause", "Token expired",
+                    "--session", "active",
+                    "--elapsed-ms", "120",
+                ])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["tool"], "GMAIL_SEND_EMAIL")
+            self.assertEqual(payload["category"], "auth")
+            self.assertNotIn("alice@example.com", payload["message"])
+
+            buf_list = io.StringIO()
+            with redirect_stdout(buf_list):
+                rc = main(["--data-dir", tmp, "--json", "errors", "list", "--limit", "5"])
+            self.assertEqual(rc, 0)
+            items = json.loads(buf_list.getvalue())
+            self.assertEqual(len(items), 1)
+
+            buf_last = io.StringIO()
+            with redirect_stdout(buf_last):
+                rc = main(["--data-dir", tmp, "--json", "errors", "last"])
+            self.assertEqual(rc, 0)
+            last = json.loads(buf_last.getvalue())
+            self.assertEqual(last["tool"], "GMAIL_SEND_EMAIL")
+
+    def test_doctor_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(["--data-dir", tmp, "--json", "doctor"])
+            self.assertEqual(rc, 0)
+            data = json.loads(buf.getvalue())
+            self.assertEqual(data["status"], "healthy")
+
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc = main(["--data-dir", tmp, "--json", "doctor", "--last-error"])
+            self.assertEqual(rc, 0)
+            data2 = json.loads(buf2.getvalue())
+            self.assertIsNone(data2["last_error"])
+
+    def test_redact_text_and_stdin(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main(["redact", "--text", "Email bob@example.com"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(buf.getvalue().strip(), "Email [REDACTED_EMAIL]")
+
+        buf_stdin = io.StringIO()
+        g_key = "AI" + "zaSyDummyKey1234567890abcdef"
+        with patch("sys.stdin", io.StringIO(f"Key {g_key}")):
+            with redirect_stdout(buf_stdin):
+                rc = main(["redact"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(buf_stdin.getvalue().strip(), "Key [REDACTED_API_KEY]")
+
+    def test_top_level_exception_trap_emits_redacted_json_envelope(self) -> None:
+        buf = io.StringIO()
+        with patch("poppyctl.cli.run_doctor", side_effect=RuntimeError("Boom for alice@example.com")):
+            with redirect_stdout(buf):
+                rc = main(["doctor"])
+        self.assertEqual(rc, 1)
+        envelope = json.loads(buf.getvalue())
+        self.assertIn("error", envelope)
+        self.assertIn("=== POPPY DIAGNOSTIC REPORT ===", envelope["error"]["copy_paste_report"])
+        self.assertNotIn("alice@example.com", envelope["error"]["message"])
+        self.assertNotIn("alice@example.com", envelope["error"]["copy_paste_report"])
+
+
+if __name__ == "__main__":
+    unittest.main()

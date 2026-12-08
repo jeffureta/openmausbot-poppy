@@ -1,0 +1,26 @@
+{
+  "routines": [
+    {
+      "name": "Morning Inbox Digest",
+      "schedule": "0 8 * * *",
+      "enabled": true,
+      "config": {
+        "email": "<YOUR_EMAIL>",
+        "calendars": ["<YOUR_CALENDAR_NAMES>"],
+        "max_emails": 15,
+        "include_unread_only": true
+      },
+      "prompt": "Summarize unread emails for <YOUR_EMAIL> and list today's events from <YOUR_CALENDAR_NAMES>. If any Gmail or Calendar tool fails, follow the Fail-Fast & Copy-Paste Diagnostics rule."
+    },
+    {
+      "name": "Important Email Watch",
+      "schedule": "*/30 * * * *",
+      "enabled": true,
+      "config": {
+        "email": "<YOUR_EMAIL>",
+        "priority_senders": ["<PRIORITY_SENDER_EMAIL>"]
+      },
+      "prompt": "Check for new important emails for <YOUR_EMAIL>. Alert only on urgent items. On any tool failure, run .venv/bin/poppyctl report-error --json."
+    }
+  ]
+}

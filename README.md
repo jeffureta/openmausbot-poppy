@@ -20,11 +20,13 @@ pip install -e .
 ## Usage
 
 ```bash
-# Report an error in JSON format
-.venv/bin/poppyctl report-error --json --tool gmail --message "Token expired"
+# From inside the poppy repo:
+.venv/bin/poppyctl report-error --json --tool gmail_search_emails --message "Token expired"
+.venv/bin/poppyctl status --json
 
-# Check system status
-.venv/bin/poppyctl status
+# From a parent OpenMausBot workspace (defaults to repo data/ or $POPPY_DATA_DIR):
+<POPPY_DIR>/.venv/bin/poppyctl status --json
+<POPPY_DIR>/.venv/bin/poppyctl doctor --json
 ```
 
 ## Running Tests

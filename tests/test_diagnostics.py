@@ -10,6 +10,7 @@ from poppyctl.diagnostics import (
     DiagnosticStore,
     build_tool_error_report,
     classify_error,
+    get_status,
     run_doctor,
 )
 
@@ -49,6 +50,20 @@ class TestClassifyError(unittest.TestCase):
         category, hint = classify_error("TOOL_ERROR", "GMAIL_SEND_EMAIL failed")
         self.assertEqual(category, "tool_execution")
         self.assertTrue(len(hint) > 0)
+
+    def test_classifies_tool_unavailable_error(self) -> None:
+        category, hint = classify_error(
+            "TOOL_ERROR", "unknown tool: mcp_composio_gmail_search_emails"
+        )
+        self.assertEqual(category, "tool_unavailable")
+        self.assertIn("fresh", hint.lower())
+        self.assertIn("gmail_search_emails", hint)
+
+        category2, _ = classify_error(
+            "TOOL_ERROR",
+            "Gmail and session search tools aren't available in this session",
+        )
+        self.assertEqual(category2, "tool_unavailable")
 
     def test_classifies_internal_fallback(self) -> None:
         category, hint = classify_error("UNKNOWN", "Something unexpected happened")
@@ -120,6 +135,31 @@ class TestDiagnosticStore(unittest.TestCase):
             last_only = run_doctor(tmp, last_error_only=True)
             self.assertIn("last_error", last_only)
             self.assertEqual(last_only["last_error"]["tool"], "CALENDAR_LIST")
+
+    def test_get_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            healthy = get_status(tmp)
+            self.assertEqual(healthy["status"], "healthy")
+            self.assertEqual(healthy["total_recorded"], 0)
+            self.assertIsNone(healthy["last_error"])
+            self.assertEqual(healthy["recent_errors"], [])
+
+            store = DiagnosticStore(tmp)
+            store.append(
+                build_tool_error_report(
+                    tool="mcp_composio_gmail_search_emails",
+                    message="unknown tool: mcp_composio_gmail_search_emails",
+                    error_code="TOOL_ERROR",
+                )
+            )
+            degraded = get_status(tmp, recent_limit=5)
+            self.assertEqual(degraded["status"], "degraded")
+            self.assertEqual(degraded["total_recorded"], 1)
+            self.assertIsNotNone(degraded["last_error"])
+            self.assertEqual(
+                degraded["last_error"]["tool"], "mcp_composio_gmail_search_emails"
+            )
+            self.assertEqual(len(degraded["recent_errors"]), 1)
 
 
 if __name__ == "__main__":

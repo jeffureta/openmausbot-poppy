@@ -76,6 +76,13 @@ class ToolExecutionError(PoppyError):
     default_code = "TOOL_EXECUTION_ERROR"
 
 
+class ToolUnavailableError(PoppyError):
+    """Raised when an MCP tool is unknown or not mounted in the current session."""
+
+    category = "tool_unavailable"
+    default_code = "TOOL_UNAVAILABLE"
+
+
 @dataclass
 class DiagnosticReport:
     """Structured diagnostic report for a Poppy tool or CLI failure."""

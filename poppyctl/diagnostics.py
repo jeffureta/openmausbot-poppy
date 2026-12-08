@@ -47,6 +47,19 @@ _CLASSIFICATION_RULES: tuple[tuple[str, tuple[str, ...], str], ...] = (
         "Check the tool arguments and payload schema before retrying.",
     ),
     (
+        "tool_unavailable",
+        (
+            "unknown tool",
+            "tool not available",
+            "tools aren't available",
+            "not mounted",
+            "unmounted",
+            "tool not found",
+            "no such tool",
+        ),
+        "Start a fresh OpenMausBot task/thread to remount MCP tools, and use canonical tool names (e.g., gmail_search_emails, session_search) instead of legacy mcp_composio_* prefixes.",
+    ),
+    (
         "tool_execution",
         ("tool_error", "tool_execution", "execution failed", "gmail_", "calendar_"),
         "Inspect the tool parameters and upstream service status, then retry.",
@@ -180,4 +193,20 @@ def run_doctor(data_dir: str | Path, last_error_only: bool = False) -> dict[str,
         "diagnostics_file": str(store.file_path),
         "total_recorded": len(recent),
         "last_error": last,
+    }
+
+
+def get_status(data_dir: str | Path, recent_limit: int = 5) -> dict[str, Any]:
+    """Return current session diagnostic status and recent errors."""
+    store = DiagnosticStore(data_dir)
+    last = store.last_error()
+    all_entries = store.read_recent(limit=store.max_entries)
+    recent = store.read_recent(limit=recent_limit)
+    return {
+        "status": "degraded" if last else "healthy",
+        "data_dir": str(Path(data_dir)),
+        "diagnostics_file": str(store.file_path),
+        "total_recorded": len(all_entries),
+        "last_error": last,
+        "recent_errors": recent,
     }

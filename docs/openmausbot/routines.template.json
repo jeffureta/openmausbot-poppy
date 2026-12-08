@@ -20,7 +20,7 @@
         "email": "<YOUR_EMAIL>",
         "priority_senders": ["<PRIORITY_SENDER_EMAIL>"]
       },
-      "prompt": "Check for new important emails for <YOUR_EMAIL>. Alert only on urgent items. On any tool failure, run .venv/bin/poppyctl report-error --json."
+      "prompt": "Check for new important emails for <YOUR_EMAIL>. Alert only on urgent items. On any tool failure, run <POPPY_DIR>/.venv/bin/poppyctl report-error --json."
     }
   ]
 }

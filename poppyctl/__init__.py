@@ -9,6 +9,7 @@ from poppyctl.models import (
     RateLimitError,
     TimeoutError_,
     ToolExecutionError,
+    ToolUnavailableError,
     ValidationError,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "TimeoutError_",
     "ValidationError",
     "ToolExecutionError",
+    "ToolUnavailableError",
     "DiagnosticReport",
 ]

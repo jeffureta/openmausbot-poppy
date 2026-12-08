@@ -2,11 +2,14 @@
 
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
+import poppyctl
 from poppyctl.cli import main
 
 
@@ -87,6 +90,83 @@ class TestCli(unittest.TestCase):
         self.assertIn("=== POPPY DIAGNOSTIC REPORT ===", envelope["error"]["copy_paste_report"])
         self.assertNotIn("alice@example.com", envelope["error"]["message"])
         self.assertNotIn("alice@example.com", envelope["error"]["copy_paste_report"])
+
+    def test_json_and_data_dir_accepted_after_subcommand(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main([
+                    "report-error",
+                    "--json",
+                    "--data-dir", tmp,
+                    "--tool", "mcp_composio_gmail_search_emails",
+                    "--message", "unknown tool: mcp_composio_gmail_search_emails",
+                ])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["category"], "tool_unavailable")
+            self.assertTrue((Path(tmp) / "diagnostics.jsonl").exists())
+
+            buf_doc = io.StringIO()
+            with redirect_stdout(buf_doc):
+                rc = main(["doctor", "--json", "--data-dir", tmp])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(buf_doc.getvalue())["status"], "degraded")
+
+            buf_status = io.StringIO()
+            with redirect_stdout(buf_status):
+                rc = main(["status", "--json", "--data-dir", tmp])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(buf_status.getvalue())["total_recorded"], 1)
+
+    def test_default_data_dir_resolves_to_repo_even_from_external_cwd(self) -> None:
+        expected_repo_data = str(Path(poppyctl.__file__).resolve().parent.parent / "data")
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("POPPY_DATA_DIR", None)
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        rc = main(["--json", "doctor"])
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(json.loads(buf.getvalue())["data_dir"], expected_repo_data)
+
+                with patch.dict(os.environ, {"POPPY_DATA_DIR": tmp}):
+                    buf_env = io.StringIO()
+                    with redirect_stdout(buf_env):
+                        rc = main(["--json", "doctor"])
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(json.loads(buf_env.getvalue())["data_dir"], tmp)
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_status_command(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main(["--data-dir", tmp, "--json", "status"])
+            self.assertEqual(rc, 0)
+            healthy = json.loads(buf.getvalue())
+            self.assertEqual(healthy["status"], "healthy")
+            self.assertEqual(healthy["recent_errors"], [])
+
+            with redirect_stdout(io.StringIO()):
+                main([
+                    "report-error",
+                    "--data-dir", tmp,
+                    "--tool", "gmail_search_emails",
+                    "--message", "401 unauthorized",
+                ])
+
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc = main(["--data-dir", tmp, "--json", "status", "--limit", "3"])
+            self.assertEqual(rc, 0)
+            degraded = json.loads(buf2.getvalue())
+            self.assertEqual(degraded["status"], "degraded")
+            self.assertEqual(len(degraded["recent_errors"]), 1)
 
 
 if __name__ == "__main__":

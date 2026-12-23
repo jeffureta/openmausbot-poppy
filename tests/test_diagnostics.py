@@ -6,10 +6,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from unittest.mock import MagicMock, patch
+import urllib.error
+
 from poppyctl.diagnostics import (
     DiagnosticStore,
     build_tool_error_report,
     classify_error,
+    is_retryable_category,
+    probe_connector,
     run_doctor,
 )
 
@@ -50,6 +55,26 @@ class TestClassifyError(unittest.TestCase):
         self.assertEqual(category, "tool_execution")
         self.assertTrue(len(hint) > 0)
 
+    def test_classifies_service_unavailable_503_and_502(self) -> None:
+        category, hint = classify_error(
+            "TOOL_ERROR", "connector service returned HTTP 503"
+        )
+        self.assertEqual(category, "service_unavailable")
+        self.assertIn("temporarily unavailable", hint.lower())
+        self.assertIn("backoff", hint.lower())
+
+        category2, _ = classify_error("502", "Bad Gateway from upstream connector")
+        self.assertEqual(category2, "service_unavailable")
+
+    def test_is_retryable_category(self) -> None:
+        self.assertTrue(is_retryable_category("service_unavailable"))
+        self.assertTrue(is_retryable_category("rate_limit"))
+        self.assertTrue(is_retryable_category("timeout"))
+        self.assertTrue(is_retryable_category("connection"))
+        self.assertFalse(is_retryable_category("auth"))
+        self.assertFalse(is_retryable_category("permission"))
+        self.assertFalse(is_retryable_category("validation"))
+
     def test_classifies_internal_fallback(self) -> None:
         category, hint = classify_error("UNKNOWN", "Something unexpected happened")
         self.assertEqual(category, "internal")
@@ -73,6 +98,62 @@ class TestBuildToolErrorReport(unittest.TestCase):
         self.assertIn("=== POPPY DIAGNOSTIC REPORT ===", report.copy_paste_report)
         self.assertIn("=== END POPPY DIAGNOSTIC REPORT ===", report.copy_paste_report)
         self.assertNotIn("alice@example.com", report.copy_paste_report)
+
+    def test_503_report_sets_retryable_and_infers_root_cause(self) -> None:
+        report = build_tool_error_report(
+            tool="gmail_search_emails",
+            message="connector service returned HTTP 503",
+            error_code="TOOL_ERROR",
+        )
+        self.assertEqual(report.category, "service_unavailable")
+        self.assertTrue(report.retryable)
+        self.assertTrue(len(report.root_cause) > 0)
+        self.assertIn("retryable: true", report.copy_paste_report)
+
+    def test_auth_report_is_not_retryable(self) -> None:
+        report = build_tool_error_report(
+            tool="gmail_search_emails",
+            message="401 unauthorized",
+            error_code="401",
+        )
+        self.assertEqual(report.category, "auth")
+        self.assertFalse(report.retryable)
+        self.assertIn("retryable: false", report.copy_paste_report)
+
+
+class TestProbeConnector(unittest.TestCase):
+    def test_probe_connector_healthy_200(self) -> None:
+        resp = MagicMock()
+        resp.status = 200
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        with patch("urllib.request.urlopen", return_value=resp):
+            result = probe_connector("https://connector.example.test/health", timeout=2.0)
+        self.assertTrue(result["reachable"])
+        self.assertEqual(result["status_code"], 200)
+        self.assertIsNone(result["error"])
+        self.assertIsInstance(result["latency_ms"], int)
+
+    def test_probe_connector_http_503(self) -> None:
+        err = urllib.error.HTTPError(
+            url="https://connector.example.test/health",
+            code=503,
+            msg="Service Unavailable",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=None,
+        )
+        with patch("urllib.request.urlopen", side_effect=err):
+            result = probe_connector("https://connector.example.test/health", timeout=2.0)
+        self.assertFalse(result["reachable"])
+        self.assertEqual(result["status_code"], 503)
+        self.assertIn("503", result["error"] or "")
+
+    def test_probe_connector_url_error(self) -> None:
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
+            result = probe_connector("https://connector.example.test/health", timeout=2.0)
+        self.assertFalse(result["reachable"])
+        self.assertIsNone(result["status_code"])
+        self.assertIn("timed out", result["error"] or "")
 
 
 class TestDiagnosticStore(unittest.TestCase):
@@ -120,6 +201,22 @@ class TestDiagnosticStore(unittest.TestCase):
             last_only = run_doctor(tmp, last_error_only=True)
             self.assertIn("last_error", last_only)
             self.assertEqual(last_only["last_error"]["tool"], "CALENDAR_LIST")
+
+    def test_run_doctor_with_probe_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            err = urllib.error.HTTPError(
+                url="https://connector.example.test/health",
+                code=503,
+                msg="Service Unavailable",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=None,
+            )
+            with patch("urllib.request.urlopen", side_effect=err):
+                diag = run_doctor(tmp, probe_url="https://connector.example.test/health")
+            self.assertEqual(diag["status"], "degraded")
+            self.assertIn("connector_probe", diag)
+            self.assertFalse(diag["connector_probe"]["reachable"])
+            self.assertEqual(diag["connector_probe"]["status_code"], 503)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,13 @@ class PoppyError(Exception):
         self.hint = hint
 
 
+class ServiceUnavailableError(PoppyError):
+    """Raised when an upstream connector service returns HTTP 502/503."""
+
+    category = "service_unavailable"
+    default_code = "SERVICE_UNAVAILABLE"
+
+
 class ConnectionUnavailableError(PoppyError):
     """Raised when an upstream connection or MCP/Composio bridge is unavailable."""
 
@@ -90,6 +97,7 @@ class DiagnosticReport:
     message: str
     root_cause: str
     hint: str
+    retryable: bool = False
     context: dict[str, Any] = field(default_factory=dict)
     copy_paste_report: str = ""
 

@@ -88,6 +88,47 @@ class TestCli(unittest.TestCase):
         self.assertNotIn("alice@example.com", envelope["error"]["message"])
         self.assertNotIn("alice@example.com", envelope["error"]["copy_paste_report"])
 
+    def test_report_error_503_emits_service_unavailable_and_retryable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = main([
+                    "--data-dir", tmp, "--json",
+                    "report-error",
+                    "--tool", "gmail_search_emails",
+                    "--message", "connector service returned HTTP 503",
+                ])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["category"], "service_unavailable")
+            self.assertTrue(payload["retryable"])
+            self.assertTrue(len(payload["root_cause"]) > 0)
+
+    def test_doctor_probe_url_flag(self) -> None:
+        import urllib.error
+
+        err = urllib.error.HTTPError(
+            url="https://connector.example.test/health",
+            code=503,
+            msg="Service Unavailable",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=None,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with patch("urllib.request.urlopen", side_effect=err):
+                with redirect_stdout(buf):
+                    rc = main([
+                        "--data-dir", tmp, "--json",
+                        "doctor",
+                        "--probe-url", "https://connector.example.test/health",
+                    ])
+            self.assertEqual(rc, 0)
+            data = json.loads(buf.getvalue())
+            self.assertEqual(data["status"], "degraded")
+            self.assertIn("connector_probe", data)
+            self.assertEqual(data["connector_probe"]["status_code"], 503)
+
 
 if __name__ == "__main__":
     unittest.main()

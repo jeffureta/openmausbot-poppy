@@ -19,8 +19,9 @@ Displays current Session State and recent Diagnostic Reports.
 ```
 
 ### `doctor`
-Runs local health checks on the environment, database, and redactor.
+Runs local health checks on the environment, database, and redactor. Pass `--probe-url <URL>` (or set `POPPY_CONNECTOR_HEALTH_URL`) to perform an opt-in HTTP health probe against the connector bridge.
 
 ```bash
-.venv/bin/poppyctl doctor
+.venv/bin/poppyctl doctor --json
+.venv/bin/poppyctl doctor --probe-url <URL> --json
 ```

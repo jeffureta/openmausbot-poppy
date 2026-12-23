@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -46,6 +47,17 @@ def _build_parser() -> argparse.ArgumentParser:
         "--last-error",
         action="store_true",
         help="Only show the last recorded error",
+    )
+    doctor_p.add_argument(
+        "--probe-url",
+        default=os.environ.get("POPPY_CONNECTOR_HEALTH_URL"),
+        help="Optional HTTP health URL to probe (default: $POPPY_CONNECTOR_HEALTH_URL)",
+    )
+    doctor_p.add_argument(
+        "--timeout",
+        type=float,
+        default=3.0,
+        help="Timeout in seconds for --probe-url (default: 3.0)",
     )
 
     # errors
@@ -90,7 +102,12 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "doctor":
-        result = run_doctor(args.data_dir, last_error_only=args.last_error)
+        result = run_doctor(
+            args.data_dir,
+            last_error_only=args.last_error,
+            probe_url=args.probe_url,
+            probe_timeout=args.timeout,
+        )
         _emit(result, as_json=args.json_output)
         return 0
 

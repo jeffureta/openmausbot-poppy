@@ -7,6 +7,7 @@ from poppyctl.models import (
     PermissionError_,
     PoppyError,
     RateLimitError,
+    ServiceUnavailableError,
     TimeoutError_,
     ToolExecutionError,
     ValidationError,
@@ -14,6 +15,7 @@ from poppyctl.models import (
 
 __all__ = [
     "PoppyError",
+    "ServiceUnavailableError",
     "ConnectionUnavailableError",
     "AuthError",
     "RateLimitError",

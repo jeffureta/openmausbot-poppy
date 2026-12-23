@@ -10,7 +10,7 @@
         "max_emails": 15,
         "include_unread_only": true
       },
-      "prompt": "Summarize unread emails for <YOUR_EMAIL> and list today's events from <YOUR_CALENDAR_NAMES>. If any Gmail or Calendar tool fails, follow the Fail-Fast & Copy-Paste Diagnostics rule."
+      "prompt": "Summarize unread emails for <YOUR_EMAIL> and list today's events from <YOUR_CALENDAR_NAMES>. If Gmail returns a transient HTTP 502/503, retry once after a short backoff (10-15s). If it still fails, run poppyctl report-error --json, continue checking Calendar, and return a partial digest with the redacted diagnostic block."
     },
     {
       "name": "Important Email Watch",

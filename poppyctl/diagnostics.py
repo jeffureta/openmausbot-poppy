@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,8 +35,21 @@ _CLASSIFICATION_RULES: tuple[tuple[str, tuple[str, ...], str], ...] = (
         "Verify OAuth scopes and account permissions for this tool.",
     ),
     (
+        "service_unavailable",
+        (
+            "503",
+            "502",
+            "service unavailable",
+            "bad gateway",
+            "upstream unavailable",
+            "connector service returned http 503",
+            "connector service returned http 502",
+        ),
+        "Upstream connector service is temporarily unavailable (HTTP 502/503). Retry once after a short backoff (10-15s); if persistent, continue with independent sources and check connector health via poppyctl doctor --probe-url.",
+    ),
+    (
         "connection",
-        ("econnrefused", "connection", "unreachable", "dns", "network", "socket", "502", "503"),
+        ("econnrefused", "connection", "unreachable", "dns", "network", "socket"),
         "Check network connectivity and ensure the Composio/MCP bridge is running.",
     ),
     (
@@ -55,6 +71,26 @@ _CLASSIFICATION_RULES: tuple[tuple[str, tuple[str, ...], str], ...] = (
 
 _INTERNAL_HINT = "Inspect the diagnostic report and logs; if persistent, report to maintainers."
 
+_RETRYABLE_CATEGORIES: frozenset[str] = frozenset(
+    {"service_unavailable", "rate_limit", "timeout", "connection"}
+)
+
+_DEFAULT_ROOT_CAUSES: dict[str, str] = {
+    "service_unavailable": "Upstream connector service returned a transient outage (HTTP 502/503).",
+    "connection": "Unable to establish a network connection to the connector or MCP bridge.",
+    "rate_limit": "Upstream API rate limit or quota exceeded.",
+    "timeout": "Upstream request exceeded the configured timeout.",
+    "auth": "Authentication credentials expired or were rejected.",
+    "permission": "Account lacks required OAuth scopes or permissions.",
+    "validation": "Tool arguments or payload failed validation.",
+    "tool_execution": "Upstream tool execution returned an error.",
+}
+
+
+def is_retryable_category(category: str) -> bool:
+    """Return True if failures in this category are typically transient and retryable."""
+    return category in _RETRYABLE_CATEGORIES
+
 
 def classify_error(error_code: str, message: str) -> tuple[str, str]:
     """Classify an error into a category and return an actionable recovery hint."""
@@ -74,6 +110,7 @@ def _format_copy_paste_report(report: DiagnosticReport) -> str:
         f"tool: {report.tool}",
         f"error_code: {report.error_code}",
         f"category: {report.category}",
+        f"retryable: {'true' if report.retryable else 'false'}",
         f"session_state: {report.session_state}",
         f"elapsed_ms: {report.elapsed_ms}",
         f"message: {report.message}",
@@ -96,8 +133,14 @@ def build_tool_error_report(
 ) -> DiagnosticReport:
     """Build a redacted DiagnosticReport with a fenced copy-paste block."""
     category, hint = classify_error(error_code, message)
+    retryable = is_retryable_category(category)
+    inferred_root_cause = root_cause or _DEFAULT_ROOT_CAUSES.get(category, "")
     redacted_message = _REDACTOR.redact_snippet(message, max_len=400)
-    redacted_root_cause = _REDACTOR.redact_snippet(root_cause, max_len=400) if root_cause else ""
+    redacted_root_cause = (
+        _REDACTOR.redact_snippet(inferred_root_cause, max_len=400)
+        if inferred_root_cause
+        else ""
+    )
     redacted_context = _REDACTOR.redact_dict(context or {})
 
     report = DiagnosticReport(
@@ -111,6 +154,7 @@ def build_tool_error_report(
         message=redacted_message,
         root_cause=redacted_root_cause,
         hint=hint,
+        retryable=retryable,
         context=redacted_context,
     )
     report.copy_paste_report = _format_copy_paste_report(report)
@@ -163,7 +207,49 @@ class DiagnosticStore:
         return recent[0] if recent else None
 
 
-def run_doctor(data_dir: str | Path, last_error_only: bool = False) -> dict[str, Any]:
+def probe_connector(url: str, timeout: float = 3.0) -> dict[str, Any]:
+    """Perform a lightweight stdlib HTTP health probe against a connector URL."""
+    start = time.monotonic()
+    redacted_url = _REDACTOR.redact_snippet(url, max_len=200)
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status_code = getattr(resp, "status", None)
+            elapsed = int((time.monotonic() - start) * 1000)
+            reachable = status_code is None or status_code < 500
+            return {
+                "url": redacted_url,
+                "reachable": reachable,
+                "status_code": status_code,
+                "latency_ms": elapsed,
+                "error": None if reachable else f"HTTP {status_code}",
+            }
+    except urllib.error.HTTPError as exc:
+        elapsed = int((time.monotonic() - start) * 1000)
+        return {
+            "url": redacted_url,
+            "reachable": False,
+            "status_code": exc.code,
+            "latency_ms": elapsed,
+            "error": f"HTTP {exc.code}: {exc.reason}",
+        }
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        elapsed = int((time.monotonic() - start) * 1000)
+        return {
+            "url": redacted_url,
+            "reachable": False,
+            "status_code": None,
+            "latency_ms": elapsed,
+            "error": _REDACTOR.redact_snippet(str(exc), max_len=200),
+        }
+
+
+def run_doctor(
+    data_dir: str | Path,
+    last_error_only: bool = False,
+    probe_url: str | None = None,
+    probe_timeout: float = 3.0,
+) -> dict[str, Any]:
     """Run diagnostic health check on the local Poppy data directory."""
     store = DiagnosticStore(data_dir)
     last = store.last_error()
@@ -173,11 +259,18 @@ def run_doctor(data_dir: str | Path, last_error_only: bool = False) -> dict[str,
             "last_error": last,
         }
     recent = store.read_recent(limit=store.max_entries)
-    return {
-        "status": "degraded" if last else "healthy",
+    probe_result: dict[str, Any] | None = None
+    if probe_url:
+        probe_result = probe_connector(probe_url, timeout=probe_timeout)
+    is_degraded = bool(last) or (probe_result is not None and not probe_result["reachable"])
+    result: dict[str, Any] = {
+        "status": "degraded" if is_degraded else "healthy",
         "python_version": sys.version.split()[0],
         "data_dir": str(Path(data_dir)),
         "diagnostics_file": str(store.file_path),
         "total_recorded": len(recent),
         "last_error": last,
     }
+    if probe_result is not None:
+        result["connector_probe"] = probe_result
+    return result

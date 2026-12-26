@@ -10,7 +10,7 @@
         "max_emails": 15,
         "include_unread_only": true
       },
-      "prompt": "Summarize unread emails for <YOUR_EMAIL> and list today's events from <YOUR_CALENDAR_NAMES>. If Gmail returns a transient HTTP 502/503, retry once after a short backoff (10-15s). If it still fails, run poppyctl report-error --json, continue checking Calendar, and return a partial digest with the redacted diagnostic block."
+      "prompt": "Summarize unread emails for <YOUR_EMAIL> and list today's events from <YOUR_CALENDAR_NAMES>. On a successful Calendar fetch, save a redacted snapshot with poppyctl cache save --source calendar. If Gmail or Calendar returns a transient HTTP 502/503, retry once after a short backoff (10-15s). If it still fails, run poppyctl report-error --json, continue checking independent sources, and for Calendar outages fall back to poppyctl cache get --source calendar --json with a staleness notice alongside the redacted diagnostic block."
     },
     {
       "name": "Important Email Watch",

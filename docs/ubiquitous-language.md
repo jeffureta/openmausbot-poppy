@@ -22,3 +22,6 @@ For multi-source routines (e.g., Morning Inbox Digest), if an upstream connector
 
 ## Diagnostic Store
 The local, git-ignored persistence layer (stored under `data/`) that records redacted Diagnostic Reports and Session State for troubleshooting.
+
+## Snapshot Cache
+A local, PII-redacted JSON snapshot store (`<data_dir>/cache_<source>.json`, `0o600` permissions) managed via `poppyctl cache save|get --source <name>`. Captures the last-known good response for a source (e.g., `calendar`) along with `saved_at`, `age_minutes`, and `stale` metadata so multi-source digests can fall back gracefully during transient HTTP 502/503 outages.

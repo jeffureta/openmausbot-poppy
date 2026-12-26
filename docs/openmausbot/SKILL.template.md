@@ -25,3 +25,11 @@ Runs local health checks on the environment, database, and redactor. Pass `--pro
 .venv/bin/poppyctl doctor --json
 .venv/bin/poppyctl doctor --probe-url <URL> --json
 ```
+
+### `cache`
+Saves or retrieves a PII-redacted local snapshot cache (`<data_dir>/cache_<source>.json`, `0o600` permissions) so digests can fall back to last-known data during transient HTTP 502/503 outages.
+
+```bash
+.venv/bin/poppyctl cache save --source calendar --data '<json>'
+.venv/bin/poppyctl cache get --source calendar --max-age-hours 24 --json
+```

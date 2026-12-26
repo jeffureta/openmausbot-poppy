@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+from poppyctl.cache import SnapshotCache
 from poppyctl.diagnostics import DiagnosticStore, build_tool_error_report, run_doctor
 from poppyctl.redactor import PiiRedactor
 
@@ -71,6 +72,22 @@ def _build_parser() -> argparse.ArgumentParser:
     redact_p = subparsers.add_parser("redact", help="Redact PII and secrets from text")
     redact_p.add_argument("--text", default=None, help="Text to redact (reads stdin if omitted)")
 
+    # cache
+    cache_p = subparsers.add_parser("cache", help="Save or retrieve redacted snapshot caches")
+    cache_sub = cache_p.add_subparsers(dest="cache_command", required=True)
+    cache_save_p = cache_sub.add_parser("save", help="Save a redacted JSON snapshot")
+    cache_save_p.add_argument("--source", required=True, help="Source name (e.g. calendar)")
+    cache_save_p.add_argument("--data", default=None, help="JSON payload string")
+    cache_save_p.add_argument("--file", default=None, help="Path to JSON payload file")
+    cache_get_p = cache_sub.add_parser("get", help="Retrieve a cached snapshot")
+    cache_get_p.add_argument("--source", required=True, help="Source name (e.g. calendar)")
+    cache_get_p.add_argument(
+        "--max-age-hours",
+        type=float,
+        default=24.0,
+        help="Age threshold in hours for staleness (default: 24.0)",
+    )
+
     return parser
 
 
@@ -128,6 +145,24 @@ def _dispatch(args: argparse.Namespace) -> int:
         else:
             print(redacted, end="" if raw_text.endswith("\n") and args.text is None else "\n")
         return 0
+
+    if args.command == "cache":
+        cache = SnapshotCache(args.data_dir)
+        if args.cache_command == "save":
+            if args.data is not None:
+                raw_json = args.data
+            elif args.file is not None:
+                raw_json = Path(args.file).read_text(encoding="utf-8")
+            else:
+                raw_json = sys.stdin.read()
+            payload = json.loads(raw_json)
+            saved = cache.save(args.source, payload)
+            _emit(saved, as_json=args.json_output)
+            return 0
+        if args.cache_command == "get":
+            result = cache.get(args.source, max_age_hours=args.max_age_hours)
+            _emit(result, as_json=args.json_output)
+            return 0
 
     return 1
 

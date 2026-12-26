@@ -129,6 +129,55 @@ class TestCli(unittest.TestCase):
             self.assertIn("connector_probe", data)
             self.assertEqual(data["connector_probe"]["status_code"], 503)
 
+    def test_cache_save_and_get_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Cache miss exits 0 with found: false
+            buf_miss = io.StringIO()
+            with redirect_stdout(buf_miss):
+                rc = main(["--data-dir", tmp, "--json", "cache", "get", "--source", "calendar"])
+            self.assertEqual(rc, 0)
+            miss = json.loads(buf_miss.getvalue())
+            self.assertFalse(miss["found"])
+            self.assertFalse(miss["stale"])
+
+            # Save redacted JSON payload
+            buf_save = io.StringIO()
+            with redirect_stdout(buf_save):
+                rc = main([
+                    "--data-dir", tmp, "--json",
+                    "cache", "save",
+                    "--source", "calendar",
+                    "--data", json.dumps({"events": [{"summary": "Sync with alice@example.com"}]}),
+                ])
+            self.assertEqual(rc, 0)
+            saved = json.loads(buf_save.getvalue())
+            self.assertEqual(saved["source"], "calendar")
+            self.assertNotIn("alice@example.com", json.dumps(saved))
+
+            # Cache hit within default 24h
+            buf_hit = io.StringIO()
+            with redirect_stdout(buf_hit):
+                rc = main(["--data-dir", tmp, "--json", "cache", "get", "--source", "calendar"])
+            self.assertEqual(rc, 0)
+            hit = json.loads(buf_hit.getvalue())
+            self.assertTrue(hit["found"])
+            self.assertFalse(hit["stale"])
+            self.assertEqual(hit["data"]["events"][0]["summary"], "Sync with [REDACTED_EMAIL]")
+
+            # Cache hit with --max-age-hours -1 forces stale: true
+            buf_stale = io.StringIO()
+            with redirect_stdout(buf_stale):
+                rc = main([
+                    "--data-dir", tmp, "--json",
+                    "cache", "get",
+                    "--source", "calendar",
+                    "--max-age-hours", "-1",
+                ])
+            self.assertEqual(rc, 0)
+            stale = json.loads(buf_stale.getvalue())
+            self.assertTrue(stale["found"])
+            self.assertTrue(stale["stale"])
+
 
 if __name__ == "__main__":
     unittest.main()
